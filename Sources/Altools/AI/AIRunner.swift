@@ -6,6 +6,7 @@ import Foundation
 /// explicitly, then the user's login shell as a last resort.
 enum CLILocator {
   private static var cache: [AIProvider: String] = [:]
+  private static var binaryCache: [String: String] = [:]
 
   static let extraPathDirectories: [String] = [
     "\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
@@ -19,11 +20,19 @@ enum CLILocator {
       return FileManager.default.isExecutableFile(atPath: configured) ? configured : nil
     }
     if let cached = cache[provider], FileManager.default.isExecutableFile(atPath: cached) { return cached }
-    let found = extraPathDirectories
-      .map { "\($0)/\(provider.binaryName)" }
-      .first { FileManager.default.isExecutableFile(atPath: $0) }
-      ?? loginShellLookup(provider.binaryName)
+    let found = binaryPath(named: provider.binaryName)
     cache[provider] = found
+    return found
+  }
+
+  /// Finds any CLI binary by name across GUI-safe paths, then the login shell.
+  static func binaryPath(named name: String) -> String? {
+    if let cached = binaryCache[name], FileManager.default.isExecutableFile(atPath: cached) { return cached }
+    let found = extraPathDirectories
+      .map { "\($0)/\(name)" }
+      .first { FileManager.default.isExecutableFile(atPath: $0) }
+      ?? loginShellLookup(name)
+    if let found { binaryCache[name] = found }
     return found
   }
 

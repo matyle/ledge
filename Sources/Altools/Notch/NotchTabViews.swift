@@ -368,10 +368,12 @@ struct UsageTab: View {
   @ObservedObject var usage: AIUsage
 
   var body: some View {
-    HStack(spacing: 10) {
+    HStack(spacing: 8) {
       ProviderCard(name: "Claude Code", tint: Color(red: 0.85, green: 0.47, blue: 0.34), provider: usage.claude,
                    connect: usage.connectClaude, refresh: { usage.refresh(force: true) })
       ProviderCard(name: "Codex", tint: Color(red: 0.36, green: 0.78, blue: 0.62), provider: usage.codex,
+                   connect: nil, refresh: { usage.refresh(force: true) })
+      ProviderCard(name: "Antigravity", tint: Color(red: 0.38, green: 0.62, blue: 0.98), provider: usage.antigravity,
                    connect: nil, refresh: { usage.refresh(force: true) })
     }
     .onAppear { usage.refresh() }
@@ -386,16 +388,17 @@ private struct ProviderCard: View {
   let refresh: () -> Void
 
   var body: some View {
-    NotchCard(padding: 14) {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 6) {
-          Circle().fill(tint).frame(width: 8, height: 8)
-          Text(name).font(.system(size: 13, weight: .bold))
+    NotchCard(padding: 10) {
+      VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 5) {
+          Circle().fill(tint).frame(width: 7, height: 7)
+          Text(name).font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.85)
           if !provider.plan.isEmpty {
-            Text(provider.plan).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
-              .padding(.horizontal, 6).padding(.vertical, 2).background(tint.opacity(0.18), in: Capsule())
+            Text(provider.plan).font(.system(size: 9, weight: .semibold)).foregroundStyle(tint)
+              .padding(.horizontal, 5).padding(.vertical, 1.5).background(tint.opacity(0.18), in: Capsule())
+              .lineLimit(1)
           }
-          Spacer()
+          Spacer(minLength: 2)
           if provider.status == .loading {
             ProgressView().controlSize(.mini)
           } else {
@@ -436,8 +439,10 @@ private struct ProviderCard: View {
     case .failed(let text):
       message("Couldn't read usage", text)
     case .idle, .loading, .ok:
-      VStack(alignment: .leading, spacing: 10) {
-        ForEach(provider.windows) { window in WindowBar(window: window, tint: tint) }
+      ScrollView(.vertical, showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(provider.windows) { window in WindowBar(window: window, tint: tint) }
+        }
       }
     }
   }
@@ -445,21 +450,21 @@ private struct ProviderCard: View {
   @ViewBuilder private var footer: some View {
     HStack {
       if let tokens = provider.tokensToday {
-        Text("Tokens today").foregroundStyle(.white.opacity(0.4))
+        Text("Tokens").foregroundStyle(.white.opacity(0.4))
         Text(tokens.formatted(.number.notation(.compactName))).fontWeight(.semibold)
       }
       Spacer()
       if let updated = provider.updated {
-        Text(updated, format: .relative(presentation: .named)).foregroundStyle(.white.opacity(0.35))
+        Text(updated, format: .relative(presentation: .named)).foregroundStyle(.white.opacity(0.35)).lineLimit(1)
       }
     }
-    .font(.system(size: 10))
+    .font(.system(size: 9.5))
   }
 
   private func message(_ title: String, _ detail: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(title).font(.system(size: 12, weight: .semibold))
-      Text(detail).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
+      Text(title).font(.system(size: 11, weight: .semibold))
+      Text(detail).font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).fixedSize(horizontal: false, vertical: true)
     }
   }
 }
@@ -469,22 +474,22 @@ private struct WindowBar: View {
   let tint: Color
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(alignment: .firstTextBaseline) {
-        Text(window.name).font(.system(size: 11, weight: .semibold))
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 4) {
+        Text(window.name).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
         if let reset = window.resetsAt {
-          Text("resets " + reset.formatted(.relative(presentation: .numeric)))
-            .font(.system(size: 10)).foregroundStyle(.white.opacity(0.4))
+          Text(reset.formatted(.relative(presentation: .numeric)))
+            .font(.system(size: 9)).foregroundStyle(.white.opacity(0.4)).lineLimit(1).truncationMode(.tail)
         }
-        Spacer()
-        Text("\(Int(window.percent.rounded()))%").font(.system(size: 15, weight: .bold).monospacedDigit())
+        Spacer(minLength: 2)
+        Text("\(Int(window.percent.rounded()))%").font(.system(size: 12, weight: .bold).monospacedDigit())
           .foregroundStyle(window.percent >= 90 ? .red : window.percent >= 70 ? .orange : .white)
       }
-      HStack(spacing: 2) {
+      HStack(spacing: 1.5) {
         ForEach(0..<20, id: \.self) { i in
           RoundedRectangle(cornerRadius: 1.5)
             .fill(Double(i) < window.percent / 5 ? (window.percent >= 90 ? Color.red : tint) : Color.white.opacity(0.12))
-            .frame(height: 6)
+            .frame(height: 5)
         }
       }
     }

@@ -207,23 +207,37 @@ struct PermissionChip: View {
   }
 }
 
-/// Claude Code's plan quotas in two bars, for Home.
+/// Plan quotas in two bars, for Home (Claude Code, falling back to Antigravity or Codex).
 private struct UsageSummary: View {
   @ObservedObject var usage: AIUsage
 
+  private var active: (name: String, tint: Color, windows: [AIUsage.Window]) {
+    if !usage.claude.windows.isEmpty {
+      return ("Claude Code", Color(red: 0.85, green: 0.47, blue: 0.34), usage.claude.windows)
+    }
+    if !usage.antigravity.windows.isEmpty {
+      return ("Antigravity", Color(red: 0.38, green: 0.62, blue: 0.98), usage.antigravity.windows)
+    }
+    if !usage.codex.windows.isEmpty {
+      return ("Codex", Color(red: 0.36, green: 0.78, blue: 0.62), usage.codex.windows)
+    }
+    return ("Claude Code", Color(red: 0.85, green: 0.47, blue: 0.34), [])
+  }
+
   var body: some View {
+    let summary = active
     VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 5) {
-        Circle().fill(Color(red: 0.85, green: 0.47, blue: 0.34)).frame(width: 6, height: 6)
-        Text("Claude Code").font(.system(size: 11, weight: .semibold)).lineLimit(1)
+        Circle().fill(summary.tint).frame(width: 6, height: 6)
+        Text(summary.name).font(.system(size: 11, weight: .semibold)).lineLimit(1)
       }
-      if usage.claude.windows.isEmpty {
+      if summary.windows.isEmpty {
         Text("Connect in Settings › Notch").font(.system(size: 10)).foregroundStyle(.white.opacity(0.5))
       }
-      ForEach(usage.claude.windows.prefix(2)) { window in
+      ForEach(summary.windows.prefix(2)) { window in
         VStack(alignment: .leading, spacing: 3) {
           HStack {
-            Text(window.name).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+            Text(window.name).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
             Spacer()
             Text("\(Int(window.percent.rounded()))%").font(.system(size: 11, weight: .semibold).monospacedDigit())
           }

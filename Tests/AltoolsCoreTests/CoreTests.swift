@@ -232,3 +232,45 @@ import Testing
     #expect(decoded == records)
   }
 }
+
+struct AntigravityUsageParserTests {
+  @Test func parsesGroupsAndOrdersFiveHourBeforeWeekly() {
+    let sample = """
+    {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+      {"name":"Gemini Models","buckets":[
+        {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.85,"reset_time":"2026-12-27T02:21:50Z"},
+        {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.97,"reset_time":"2026-12-26T18:06:46Z"}
+      ]},
+      {"name":"Claude and GPT models","buckets":[
+        {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.44,"reset_time":"2026-12-31T04:09:32Z"},
+        {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}
+      ]}
+    ]}}}
+    """
+    guard case .ok(let windows) = AntigravityUsageParser.parse(sample) else {
+      Issue.record("Expected .ok result")
+      return
+    }
+    #expect(windows.map(\.name) == ["Gemini · 5h", "Gemini · week", "Claude/GPT · 5h", "Claude/GPT · week"])
+    #expect(abs(windows[0].usedPercent - 3.0) < 0.01)
+    #expect(abs(windows[1].usedPercent - 15.0) < 0.01)
+    #expect(abs(windows[2].usedPercent - 0.0) < 0.01)
+    #expect(windows[2].resetsAt == nil)
+    #expect(abs(windows[3].usedPercent - 56.0) < 0.01)
+    #expect(windows[3].resetsAt != nil)
+  }
+
+  @Test func detectsSignedOutError() {
+    let sample = #"{"status":"ERROR","error":"Not logged in. Please run agy login."}"#
+    #expect(AntigravityUsageParser.parse(sample) == .signedOut)
+  }
+
+  @Test func handlesEmptyGroupsAsNoData() {
+    let sample = #"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}"#
+    if case .noData = AntigravityUsageParser.parse(sample) {
+      // expected
+    } else {
+      Issue.record("Expected .noData")
+    }
+  }
+}

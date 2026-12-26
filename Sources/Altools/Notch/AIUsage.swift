@@ -1,12 +1,14 @@
+import AltoolsCore
 import Foundation
 
-/// Plan quotas for Claude Code and Codex, as their own `/usage` shows them.
+/// Plan quotas for Claude Code, Codex, and Antigravity (`agy usage --json`).
 ///
 /// Claude: the OAuth sign-in Claude Code keeps in the keychain is read (only after the
 /// user clicks Connect, and macOS asks them to allow it) and sent to Anthropic's usage
 /// endpoint, the same one Claude Code calls. Tokens used today come from the local
 /// transcripts in ~/.claude/projects. Codex: the latest rate-limit snapshot it writes
-/// into its session logs in ~/.codex/sessions.
+/// into its session logs in ~/.codex/sessions. Antigravity: structured quota buckets
+/// returned by `agy usage --json`.
 final class AIUsage: ObservableObject {
   struct Window: Identifiable, Equatable {
     var name: String
@@ -31,7 +33,9 @@ final class AIUsage: ObservableObject {
 
   @Published private(set) var claude = Provider()
   @Published private(set) var codex = Provider()
+  @Published private(set) var antigravity = Provider()
   private var lastRefresh = Date.distantPast
+  private var antigravityRefreshing = false
 
   #if DEBUG
   func loadDemo() {
@@ -41,6 +45,12 @@ final class AIUsage: ObservableObject {
       Window(name: "This week", percent: 18, resetsAt: Date().addingTimeInterval(86400 * 4)),
     ], tokensToday: 12_400_000, updated: Date())
     codex = Provider(status: .noData("No plan quota in Codex's logs (API-key sign-in?)"))
+    antigravity = Provider(status: .ok, windows: [
+      Window(name: "Gemini · 5h", percent: 12, resetsAt: Date().addingTimeInterval(14400)),
+      Window(name: "Gemini · week", percent: 24, resetsAt: Date().addingTimeInterval(86400 * 2)),
+      Window(name: "Claude/GPT · 5h", percent: 0, resetsAt: nil),
+      Window(name: "Claude/GPT · week", percent: 56, resetsAt: Date().addingTimeInterval(86400 * 4)),
+    ], updated: Date())
   }
   #endif
 
@@ -50,6 +60,7 @@ final class AIUsage: ObservableObject {
     lastRefresh = Date()
     refreshClaude()
     refreshCodex()
+    refreshAntigravity()
   }
 
   func connectClaude() {
@@ -57,9 +68,11 @@ final class AIUsage: ObservableObject {
     refresh(force: true)
   }
 
-  /// The most-used window across both tools, for the collapsed notch's warning.
+  /// The most-used window across all tools, for the collapsed notch's warning.
   var highest: (tool: String, window: Window)? {
-    let all = claude.windows.map { ("Claude", $0) } + codex.windows.map { ("Codex", $0) }
+    let all = claude.windows.map { ("Claude", $0) }
+      + codex.windows.map { ("Codex", $0) }
+      + antigravity.windows.map { ("Antigravity", $0) }
     return all.max { $0.1.percent < $1.1.percent }.map { (tool: $0.0, window: $0.1) }
   }
 
@@ -228,6 +241,108 @@ final class AIUsage: ObservableObject {
     if minutes >= 10_000 { return "This week" }
     if minutes >= 60 { return "\(Int(minutes / 60)) hours" }
     return "\(Int(minutes)) min"
+  }
+
+  // MARK: Antigravity
+
+  private func refreshAntigravity() {
+    guard !antigravityRefreshing else { return }
+    antigravityRefreshing = true
+    if antigravity.windows.isEmpty { antigravity.status = .loading }
+    let proxy = AppSettings.shared.proxy
+
+    DispatchQueue.global(qos: .utility).async { [weak self] in
+      guard let binary = CLILocator.binaryPath(named: "agy") else {
+        DispatchQueue.main.async {
+          guard let self else { return }
+          self.antigravityRefreshing = false
+          self.antigravity.status = .notInstalled
+        }
+        return
+      }
+
+      let result = Self.runAntigravityUsage(binary: binary, proxy: proxy)
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.antigravityRefreshing = false
+        switch result {
+        case .ok(let parsed):
+          self.antigravity.windows = parsed.map {
+            Window(name: $0.name, percent: $0.usedPercent, resetsAt: $0.resetsAt)
+          }
+          self.antigravity.status = .ok
+          self.antigravity.updated = Date()
+        case .signedOut:
+          self.antigravity.status = .signedOut(hint: "agy login")
+        case .noData(let text):
+          self.antigravity.status = .noData(text)
+        case .failed(let text):
+          self.antigravity.status = .failed(text)
+        }
+      }
+    }
+  }
+
+  private static func runAntigravityUsage(binary: String, proxy: String, timeout: TimeInterval = 20) -> AntigravityUsageParser.ParseResult {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: binary)
+    process.arguments = ["usage", "--json"]
+    process.environment = CLILocator.environment(proxy: proxy)
+    let stdout = Pipe()
+    let stderr = Pipe()
+    process.standardOutput = stdout
+    process.standardError = stderr
+    process.standardInput = FileHandle.nullDevice
+
+    let lock = NSLock()
+    var outData = Data()
+    var errData = Data()
+    stdout.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      if !chunk.isEmpty { lock.lock(); outData.append(chunk); lock.unlock() }
+    }
+    stderr.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      if !chunk.isEmpty { lock.lock(); errData.append(chunk); lock.unlock() }
+    }
+
+    do {
+      try process.run()
+    } catch {
+      stdout.fileHandleForReading.readabilityHandler = nil
+      stderr.fileHandleForReading.readabilityHandler = nil
+      return .failed(error.localizedDescription)
+    }
+
+    let deadline = Date().addingTimeInterval(timeout)
+    while process.isRunning, Date() < deadline {
+      Thread.sleep(forTimeInterval: 0.05)
+    }
+    let timedOut = process.isRunning
+    if timedOut { process.terminate() }
+    process.waitUntilExit()
+    stdout.fileHandleForReading.readabilityHandler = nil
+    stderr.fileHandleForReading.readabilityHandler = nil
+    let remainingOut = stdout.fileHandleForReading.readDataToEndOfFile()
+    let remainingErr = stderr.fileHandleForReading.readDataToEndOfFile()
+
+    lock.lock()
+    outData.append(remainingOut)
+    errData.append(remainingErr)
+    let finalOut = outData
+    let finalErr = errData
+    lock.unlock()
+
+    if timedOut { return .failed("Timed out waiting for agy usage") }
+    if !finalOut.isEmpty {
+      let parsed = AntigravityUsageParser.parse(finalOut)
+      if case .ok = parsed { return parsed }
+      if case .signedOut = parsed { return parsed }
+      if process.terminationStatus == 0 { return parsed }
+    }
+    let errText = String(data: finalErr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if !errText.isEmpty { return AntigravityUsageParser.parse(errText) }
+    return .failed("agy exited with status \(process.terminationStatus)")
   }
 
   static func parseISODate(_ string: String) -> Date? {
